@@ -1,5 +1,9 @@
 # ralph-orchestrator
 
+[![tests](https://github.com/mattamundson/ralph-orchestrator/actions/workflows/tests.yml/badge.svg)](https://github.com/mattamundson/ralph-orchestrator/actions/workflows/tests.yml)
+[![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+[![python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+
 > Production patterns for multi-agent LLM systems — circuit breakers, token tracking, session memory, and observability metrics. Drop-in FastAPI router included.
 
 **Why this exists.** Most "agent framework" tutorials stop at the happy path. Production multi-agent systems fail in five predictable ways: cascading failures when one agent degrades, runaway token cost, race conditions between parallel agents, context overflow in long conversations, and zero observability when something goes wrong. This library ships opinionated, minimal-dependency primitives for all five, extracted from a working autonomous agent system.
