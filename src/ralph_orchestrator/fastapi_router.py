@@ -13,7 +13,7 @@ To integrate into a FastAPI app:
 """
 
 from fastapi import APIRouter, HTTPException, Query
-from typing import Optional
+from typing import Optional, Sequence
 import logging
 
 from ralph_orchestrator.token_tracker import get_token_tracker
@@ -25,15 +25,56 @@ from ralph_orchestrator.agent_memory import get_memory_manager, get_window_memor
 logger = logging.getLogger(__name__)
 
 
-def create_orchestration_router() -> APIRouter:
+def create_orchestration_router(
+    dependencies: Optional[Sequence] = None,
+) -> APIRouter:
     """
-    Create FastAPI router with orchestration endpoints
+    Create FastAPI router with orchestration endpoints.
 
-    Usage in main.py:
-        from ralph_orchestrator.fastapi_router import create_orchestration_router
+    These endpoints expose token-cost data, agent metrics, circuit-breaker
+    state, and memory stats. **They are unauthenticated by default.** If the
+    router is mounted on a public-facing app, pass FastAPI dependencies that
+    enforce authentication.
+
+    Args:
+        dependencies: FastAPI dependencies (typically `Depends(...)` calls)
+            applied to every endpoint. Use this to enforce API-key, JWT, or
+            session-based auth. If omitted, a warning is logged at router
+            creation time and the endpoints are open.
+
+    Usage:
+        # Public dashboard, no auth (development only):
         app.include_router(create_orchestration_router())
+
+        # With API-key auth:
+        from fastapi import Depends, Header, HTTPException, status
+
+        async def verify_api_key(x_api_key: str = Header(...)):
+            if x_api_key != settings.ORCHESTRATOR_API_KEY:
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED)
+
+        app.include_router(
+            create_orchestration_router(dependencies=[Depends(verify_api_key)])
+        )
     """
-    router = APIRouter(prefix="/api/agents", tags=["Agent Orchestration"])
+    if not dependencies:
+        logger.warning(
+            "orchestration_router_unauthenticated",
+            extra={
+                "message": (
+                    "create_orchestration_router() called without auth "
+                    "dependencies. /api/agents/* endpoints are open. Pass "
+                    "dependencies=[Depends(your_auth)] before deploying "
+                    "to a public-facing host."
+                )
+            },
+        )
+
+    router = APIRouter(
+        prefix="/api/agents",
+        tags=["Agent Orchestration"],
+        dependencies=list(dependencies) if dependencies else None,
+    )
 
     @router.get("/token-stats")
     async def get_token_stats(
