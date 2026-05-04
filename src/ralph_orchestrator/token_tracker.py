@@ -65,12 +65,17 @@ class TokenTracker:
         all_stats = tracker.get_all_stats(period="weekly")
     """
 
-    def __init__(self, db_path: Optional[str] = None):
+    def __init__(self, db_path: Optional[str] = None, strict: bool = False):
         """
         Initialize token tracker
 
         Args:
             db_path: Path to SQLite database (default: ./database/metrics.db)
+            strict: When True, recording usage for an unknown model raises
+                ValueError instead of silently falling back to Sonnet pricing.
+                Recommended for production: unknown models almost always mean
+                a typo or a model that was renamed, and silent fallback hides
+                cost-attribution drift. Default False for backwards compat.
         """
         if db_path is None:
             db_dir = Path(__file__).parent.parent / "database"
@@ -78,11 +83,12 @@ class TokenTracker:
             db_path = str(db_dir / "metrics.db")
 
         self.db_path = db_path
+        self.strict = strict
         self._init_database()
 
         logger.info(
             "token_tracker_initialized",
-            extra={"db_path": self.db_path}
+            extra={"db_path": self.db_path, "strict": self.strict}
         )
 
     def _init_database(self):
@@ -453,7 +459,12 @@ class TokenTracker:
         pricing = MODEL_PRICING.get(model)
 
         if not pricing:
-            # Unknown model, use Sonnet pricing as default
+            if self.strict:
+                raise ValueError(
+                    f"Unknown model {model!r}. Add it to MODEL_PRICING or "
+                    "construct TokenTracker(strict=False) to fall back to "
+                    "Sonnet pricing."
+                )
             logger.warning(
                 "token_tracker_unknown_model",
                 extra={"model": model, "using_default_pricing": True}

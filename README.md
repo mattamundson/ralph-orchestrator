@@ -41,6 +41,45 @@ if breaker.is_available():
 
 Zero third-party runtime dependencies outside the standard library. FastAPI is only required if you mount `fastapi_router`.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Agents["Your agents"]
+        A1[inventory_agent]
+        A2[pricing_agent]
+        A3[research_agent]
+    end
+
+    subgraph Core["ralph_orchestrator (in-process singletons)"]
+        CB[circuit_breaker<br/>per-agent CLOSED/OPEN/HALF_OPEN]
+        TT[token_tracker<br/>SQLite cost rollups]
+        AM[agent_memory<br/>session isolation + WindowMemory]
+        MX[agent_metrics<br/>health score 0-100, interaction graph]
+    end
+
+    REST[fastapi_router<br/>/api/agents/*]
+    DB[(SQLite<br/>metrics.db)]
+    Dash[Grafana / Metabase / custom UI]
+
+    Agents -->|guarded calls| CB
+    Agents -->|record usage| TT
+    Agents -->|read/write state| AM
+    Agents -->|track success/latency| MX
+
+    TT --> DB
+    MX --> DB
+
+    CB --> REST
+    TT --> REST
+    AM --> REST
+    MX --> REST
+
+    REST --> Dash
+```
+
+The orchestrator sits between your agents and the LLM provider. Each call is wrapped by the circuit breaker, recorded by the token tracker, and observed by the metrics module. Shared state lives in `agent_memory` with per-session snapshots so parallel agents don't corrupt each other. The FastAPI router exposes everything to a dashboard without needing SDK imports in your frontend.
+
 ## Install
 
 ```bash
@@ -86,13 +125,40 @@ app = FastAPI()
 app.include_router(create_orchestration_router())
 ```
 
+The endpoints expose cost data and agent state, so **don't mount them on a public host without auth**. Pass FastAPI dependencies that enforce your authentication scheme:
+
+```python
+from fastapi import Depends, Header, HTTPException, status
+
+async def verify_api_key(x_api_key: str = Header(...)):
+    if x_api_key != settings.ORCHESTRATOR_API_KEY:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED)
+
+app.include_router(
+    create_orchestration_router(dependencies=[Depends(verify_api_key)])
+)
+```
+
+If `dependencies` is omitted, the router emits a `WARNING: orchestration_router_unauthenticated` log line at startup so the gap is visible in production logs.
+
+## Run with Docker
+
+A reference deployment is included:
+
+```bash
+docker compose up --build
+# GET http://localhost:8000/api/agents/health
+```
+
+The image runs `examples/server.py`, which mounts `create_orchestration_router()` on a minimal FastAPI app. SQLite state persists in the `orchestrator-db` named volume.
+
 ## Design choices worth knowing
 
 - **Singletons everywhere.** `get_circuit_breaker_registry()`, `get_token_tracker()`, `get_agent_metrics()` return process-local singletons. Simple to reason about; swap for DI if you need to.
 - **Snapshot-based memory isolation.** `MemoryManager.create_session()` deep-copies shared state at session start; the session commits atomically with configurable conflict handling (`LAST_WRITE_WINS`, `FIRST_WRITE_WINS`, `MERGE_ARRAYS`, `ERROR_ON_CONFLICT`).
 - **Health score is weighted, not magic.** 60% success rate + 20% recent trend + 10% latency + 10% call volume. Tune `AgentMetrics._calculate_health_score` for your workload.
 - **Circuit breaker states are tested.** See `test_circuit_breaker.py::TestCircuitBreakerIntegration::test_typical_failure_scenario` for the full CLOSED → OPEN → HALF_OPEN → CLOSED recovery path.
-- **Cost table is in `MODEL_PRICING`.** Update it as Anthropic / OpenAI ship new models.
+- **Cost table is in `MODEL_PRICING`.** Update it as Anthropic / OpenAI ship new models. By default, an unrecognized model name logs a warning and falls back to Sonnet pricing; pass `TokenTracker(strict=True)` in production to fail loudly instead of silently mis-attributing cost.
 
 ## Repository layout
 
